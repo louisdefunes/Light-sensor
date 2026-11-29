@@ -16,13 +16,18 @@ DEFAULT_DATASET = SCRIPT_DIR / "dataset.csv"
 DEFAULT_MODEL = SCRIPT_DIR / "one_class_svm.joblib"
 SAMPLE_PERIOD_MS = 10.0
 MAX_RESPONSE_DELAY_MS = 2000.0
+NU = 0.1
+CALIBRATION_FRACTION = 0.2
+TARGET_ACCEPTANCE_RATE = 0.9
+EXPERIMENT_DATASET_SIZES = (50, 40, 30, 20, 10)
+EXPERIMENT_RANDOM_SEED = 42
 SAMPLE_COLUMN = re.compile(r"^(user|reference)_sample_(\d+)$")
 FEATURE_NAMES = (
-    "best_agreement",
-    "best_response_delay_ms",
+    "matched_transition_ratio",
+    "mean_response_delay_ms",
+    "std_response_delay_ms",
+    "extra_transition_ratio",
     "response_polarity",
-    "ones_ratio_error",
-    "transition_ratio",
 )
 
 
@@ -55,7 +60,6 @@ def load_recordings(path: Path) -> list[tuple[list[int], list[int]]]:
             range(len(columns["reference"]))
         ):
             raise ValueError(f"{path} musi mieć ciągłe indeksy próbek od zera.")
-
         rows = list(reader)
 
     if not rows:
@@ -89,58 +93,79 @@ def load_recordings(path: Path) -> list[tuple[list[int], list[int]]]:
     return recordings
 
 
+def get_transitions(signal: list[int]) -> list[tuple[int, int]]:
+    return [
+        (index, signal[index] - signal[index - 1])
+        for index in range(1, len(signal))
+        if signal[index] != signal[index - 1]
+    ]
+
+
 def extract_response_features(
     user_signal: list[int],
     reference_signal: list[int],
     max_response_delay_ms: float = MAX_RESPONSE_DELAY_MS,
 ) -> list[float]:
-    if len(user_signal) != len(reference_signal) or not user_signal:
-        raise ValueError("Sygnały muszą być niepuste i mieć jednakową długość.")
-    if any(value not in (0, 1) for value in user_signal + reference_signal):
-        raise ValueError("Sygnały muszą zawierać wyłącznie wartości 0 lub 1.")
 
-    max_lag = min(
-        int(max_response_delay_ms / SAMPLE_PERIOD_MS),
-        len(user_signal) - 1,
-    )
-    best_agreement = -1.0
-    best_lag = 0
-    best_polarity = 1
+    reference_events = get_transitions(reference_signal)
+    user_events = get_transitions(user_signal)
 
+    if not reference_events:
+        raise ValueError("Sygnał referencyjny nie zawiera żadnych zmian.")
+
+    max_lag = int(max_response_delay_ms / SAMPLE_PERIOD_MS)
+    best = None
+
+    # Polaryzacja -1 oznacza, że reakcja czujnika zmienia się
+    # w przeciwnym kierunku niż stan referencyjny.
     for polarity in (1, -1):
-        for lag in range(max_lag + 1):
-            reference_aligned = reference_signal[: len(reference_signal) - lag or None]
-            user_aligned = user_signal[lag:]
-            matches = sum(
-                user == (reference if polarity == 1 else 1 - reference)
-                for user, reference in zip(user_aligned, reference_aligned)
-            )
-            agreement = matches / len(user_aligned)
-            if agreement > best_agreement:
-                best_agreement = agreement
-                best_lag = lag
-                best_polarity = polarity
+        unmatched_user_events = set(range(len(user_events)))
+        delays = []
 
-    user_transitions = sum(
-        previous != current
-        for previous, current in zip(user_signal, user_signal[1:])
-    )
-    reference_transitions = sum(
-        previous != current
-        for previous, current in zip(reference_signal, reference_signal[1:])
-    )
-    expected_ones_ratio = sum(reference_signal) / len(reference_signal)
-    if best_polarity == -1:
-        expected_ones_ratio = 1.0 - expected_ones_ratio
+        for reference_index, reference_direction in reference_events:
+            candidates = []
 
-    return [
-        best_agreement,
-        best_lag * SAMPLE_PERIOD_MS,
-        float(best_polarity),
-        sum(user_signal) / len(user_signal) - expected_ones_ratio,
-        user_transitions / max(reference_transitions, 1),
-    ]
+            for user_event_index in unmatched_user_events:
+                user_index, user_direction = user_events[user_event_index]
+                delay = user_index - reference_index
 
+                if (
+                    0 <= delay <= max_lag
+                    and user_direction == reference_direction * polarity
+                ):
+                    candidates.append((delay, user_event_index))
+
+            if candidates:
+                delay, matched_index = min(candidates)
+                delays.append(delay * SAMPLE_PERIOD_MS)
+                unmatched_user_events.remove(matched_index)
+
+        matched_ratio = len(delays) / len(reference_events)
+        mean_delay = (
+            sum(delays) / len(delays)
+            if delays
+            else max_response_delay_ms
+        )
+        variance = (
+            sum((delay - mean_delay) ** 2 for delay in delays) / len(delays)
+            if delays
+            else 0.0
+        )
+        extra_ratio = len(unmatched_user_events) / len(reference_events)
+
+        features = [
+            matched_ratio,
+            mean_delay,
+            variance**0.5,
+            extra_ratio,
+            float(polarity),
+        ]
+        candidate_rank = (len(delays), -mean_delay)
+
+        if best is None or candidate_rank > best[0]:
+            best = (candidate_rank, features)
+
+    return best[1]
 
 def make_feature_matrix(
     recordings: list[tuple[list[int], list[int]]],
@@ -160,16 +185,55 @@ def train_model(
     model_path: Path,
     nu: float,
     max_response_delay_ms: float,
+    calibration_fraction: float,
+    target_acceptance_rate: float,
 ) -> None:
     recordings = load_recordings(dataset_path)
-    features = make_feature_matrix(recordings, max_response_delay_ms)
+    _train_model_from_recordings(
+        recordings,
+        model_path,
+        nu,
+        max_response_delay_ms,
+        calibration_fraction,
+        target_acceptance_rate,
+    )
+
+
+def _train_model_from_recordings(
+    recordings: list[tuple[list[int], list[int]]],
+    model_path: Path,
+    nu: float,
+    max_response_delay_ms: float,
+    calibration_fraction: float,
+    target_acceptance_rate: float,
+) -> None:
+    calibration_count = max(2, int(np.ceil(len(recordings) * calibration_fraction)))
+    training_count = len(recordings) - calibration_count
+    if training_count < 2:
+        raise ValueError(
+            "Za mało pomiarów do podziału na trening i kalibrację."
+        )
+
+    training_recordings = recordings[:training_count]
+    calibration_recordings = recordings[training_count:]
+    training_features = make_feature_matrix(
+        training_recordings, max_response_delay_ms
+    )
+    calibration_features = make_feature_matrix(
+        calibration_recordings, max_response_delay_ms
+    )
 
     estimator = make_pipeline(
         StandardScaler(),
         OneClassSVM(kernel="rbf", nu=nu, gamma="scale"),
     )
-    estimator.fit(features)
-    training_predictions = estimator.predict(features)
+    estimator.fit(training_features)
+
+    calibration_scores = estimator.decision_function(calibration_features)
+    acceptance_threshold = float(
+        np.quantile(calibration_scores, 1.0 - target_acceptance_rate)
+    )
+    calibration_predictions = calibration_scores >= acceptance_threshold
 
     model_bundle: dict[str, Any] = {
         "estimator": estimator,
@@ -177,25 +241,82 @@ def train_model(
         "sample_period_ms": SAMPLE_PERIOD_MS,
         "max_response_delay_ms": max_response_delay_ms,
         "nu": nu,
-        "training_sample_count": len(recordings),
+        "training_sample_count": training_count,
+        "calibration_sample_count": calibration_count,
+        "target_acceptance_rate": target_acceptance_rate,
+        "acceptance_threshold": acceptance_threshold,
     }
     model_path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(model_bundle, model_path)
 
-    rejected = int(np.count_nonzero(training_predictions == -1))
-    print(f"Wytrenowano OneClassSVM na {len(recordings)} własnych pomiarach.")
-    print(f"Liczba cech odpowiedzi: {features.shape[1]} ({', '.join(FEATURE_NAMES)}).")
+    accepted_calibration = int(np.count_nonzero(calibration_predictions))
     print(
-        f"Próbki treningowe oznaczone jako odstające: "
-        f"{rejected}/{len(recordings)}."
+        f"Wytrenowano OneClassSVM na {training_count} pomiarach; "
+        f"{calibration_count} późniejszych pomiarów użyto do kalibracji."
+    )
+    print(
+        f"Liczba cech odpowiedzi: {training_features.shape[1]} "
+        f"({', '.join(FEATURE_NAMES)})."
+    )
+    print(
+        f"Próg akceptacji: {acceptance_threshold:.6f}; "
+        f"kalibracyjnie zaakceptowano {accepted_calibration}/"
+        f"{calibration_count} pomiarów "
+        f"(cel: {target_acceptance_rate:.0%})."
     )
     print(f"Model zapisano do: {model_path}")
-    print("Ocena na danych treningowych nie jest miarą skuteczności na nowych osobach.")
+    print(
+        "Kalibracja opisuje tylko te własne pomiary; nie mierzy "
+        "prawdopodobieństwa zaakceptowania innej osoby."
+    )
+
+
+def train_dataset_size_experiment(
+    dataset_path: Path = DEFAULT_DATASET,
+    model_path: Path = DEFAULT_MODEL,
+    dataset_sizes: tuple[int, ...] = EXPERIMENT_DATASET_SIZES,
+    random_seed: int = EXPERIMENT_RANDOM_SEED,
+) -> None:
+    recordings = load_recordings(dataset_path)
+    if not dataset_sizes:
+        raise ValueError("Lista rozmiarów zbioru nie może być pusta.")
+    if len(set(dataset_sizes)) != len(dataset_sizes):
+        raise ValueError("Rozmiary zbioru muszą być unikalne.")
+    if any(size < 4 or size > len(recordings) for size in dataset_sizes):
+        raise ValueError(
+            "Każdy rozmiar musi mieścić się w zakresie "
+            f"4..{len(recordings)} pomiarów."
+        )
+
+    permutation = np.random.default_rng(random_seed).permutation(len(recordings))
+    shuffled_recordings = [recordings[index] for index in permutation]
+
+    for dataset_size in dataset_sizes:
+        subset = shuffled_recordings[:dataset_size]
+        experiment_model_path = model_path.with_name(
+            f"{model_path.stem}_{dataset_size}{model_path.suffix}"
+        )
+        print(
+            f"\nEksperyment dla {dataset_size} pomiarów "
+            f"(ziarno losowe: {random_seed}):"
+        )
+        _train_model_from_recordings(
+            subset,
+            experiment_model_path,
+            NU,
+            MAX_RESPONSE_DELAY_MS,
+            CALIBRATION_FRACTION,
+            TARGET_ACCEPTANCE_RATE,
+        )
 
 
 def load_model(model_path: Path = DEFAULT_MODEL) -> dict[str, Any]:
     model_bundle = joblib.load(model_path)
-    if not isinstance(model_bundle, dict) or "estimator" not in model_bundle:
+    if (
+        not isinstance(model_bundle, dict)
+        or "estimator" not in model_bundle
+        or "acceptance_threshold" not in model_bundle
+    ):
         raise ValueError(f"{model_path} nie zawiera obsługiwanego modelu.")
     return model_bundle
 
@@ -211,59 +332,45 @@ def predict_measurement(
         model_bundle["max_response_delay_ms"],
     )
     feature_row = np.asarray([features], dtype=float)
-    prediction = int(model_bundle["estimator"].predict(feature_row)[0])
     score = float(model_bundle["estimator"].decision_function(feature_row)[0])
-    return prediction == 1, score
+    return score >= model_bundle["acceptance_threshold"], score
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description=(
-            "Trenuje OneClassSVM na własnych, sparowanych sygnałach "
-            "użytkownika i referencyjnych; zapisuje model joblib."
-        )
+        description="Trenuje OneClassSVM albo tworzy modele do eksperymentu."
     )
     parser.add_argument(
-        "--dataset",
-        type=Path,
-        default=DEFAULT_DATASET,
-        help=f"wejściowy dataset (domyślnie: {DEFAULT_DATASET})",
-    )
-    parser.add_argument(
-        "--model",
-        type=Path,
-        default=DEFAULT_MODEL,
-        help=f"plik modelu joblib (domyślnie: {DEFAULT_MODEL})",
-    )
-    parser.add_argument(
-        "--nu",
-        type=float,
-        default=0.1,
-        help="górne oszacowanie udziału odstających próbek treningowych (domyślnie: 0.1)",
-    )
-    parser.add_argument(
-        "--max-response-delay-ms",
-        type=float,
-        default=MAX_RESPONSE_DELAY_MS,
+        "--experiment-sizes",
+        nargs="+",
+        type=int,
+        metavar="N",
         help=(
-            "maksymalne opóźnienie odpowiedzi uwzględniane przy dopasowaniu "
-            f"(domyślnie: {MAX_RESPONSE_DELAY_MS:g} ms)"
+            "trenuj osobne modele dla podanych liczebności zbioru "
+            f"(domyślnie: {' '.join(map(str, EXPERIMENT_DATASET_SIZES))})"
         ),
     )
+    parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
+    parser.add_argument("--model", type=Path, default=DEFAULT_MODEL)
+    parser.add_argument("--seed", type=int, default=EXPERIMENT_RANDOM_SEED)
     args = parser.parse_args()
 
-    if not 0 < args.nu <= 1:
-        parser.error("--nu musi należeć do przedziału (0, 1]")
-    if args.max_response_delay_ms < 0:
-        parser.error("--max-response-delay-ms nie może być ujemne")
-    if args.dataset.resolve() == args.model.resolve():
-        parser.error("plik modelu nie może być tym samym plikiem co dataset")
+    if args.experiment_sizes is not None:
+        train_dataset_size_experiment(
+            args.dataset,
+            args.model,
+            tuple(args.experiment_sizes),
+            args.seed,
+        )
+        return
 
     train_model(
         args.dataset,
         args.model,
-        args.nu,
-        args.max_response_delay_ms,
+        NU,
+        MAX_RESPONSE_DELAY_MS,
+        CALIBRATION_FRACTION,
+        TARGET_ACCEPTANCE_RATE,
     )
 
 

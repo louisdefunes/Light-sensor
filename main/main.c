@@ -67,7 +67,7 @@ typedef struct {
     adc_oneshot_unit_handle_t adcHandle;
 } uart_task_params_t;
 
-int inline random_phased_number(int max, int min) {
+int inline randomPhasedNumber(int max, int min) {
     return ((esp_random() % (max - min + 1)) + min);
 }
 
@@ -84,7 +84,7 @@ uint8_t *genRandomPattern(void) {
     
     while(remaining > 0) {
         int phase = 
-            random_phased_number(MAX_RAND_SAMPLES, MIN_RAND_SAMPLES);
+            randomPhasedNumber(MAX_RAND_SAMPLES, MIN_RAND_SAMPLES);
 
         if (phase > remaining) {
             phase = remaining;
@@ -97,7 +97,7 @@ uint8_t *genRandomPattern(void) {
     return pattern;
 }
 
-static void acquire_measurement(
+static void acquireMeasurements(
     measurement_t *measurement,
     adc_oneshot_unit_handle_t adcHandle,
     int thrUpp,
@@ -265,7 +265,7 @@ void app_main(void)
 
     memset(measurement->userSignal, 0x03, SAMPLES_COLLECTED);
 
-    acquire_measurement(measurement, adcHandle, thrUpp, thrLow);
+    acquireMeasurements(measurement, adcHandle, thrUpp, thrLow);
 
 #ifndef __DBG__
     uart_task_params_t *uartParams = malloc(sizeof(uart_task_params_t));
