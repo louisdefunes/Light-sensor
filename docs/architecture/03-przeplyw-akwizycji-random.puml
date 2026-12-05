@@ -1,0 +1,32 @@
+@startuml
+title 3B. Akwizycja - Experiment/with/random/sequences
+autonumber
+participant "app_main()" as Main
+participant "acquireMeasurements()" as Acquire
+participant "ADC oneshot\nGPIO33" as Adc
+participant "uartTask" as Uart
+participant "Komputer" as Pc
+
+Main -> Main : GPIO27, GPIO25
+Main -> Main : losuj refSignal = 1000 x 0/1
+Main -> Adc : new_unit + config_channel
+loop 100 bazowych odczytow
+  Main -> Adc : adc_oneshot_read()
+end
+Main -> Main : baseline i progi histerezy
+loop 1000 probek co nominalnie 10 ms
+  Acquire -> Acquire : GPIO27 = refSignal[i]
+  Acquire -> Adc : adc_oneshot_read()
+  alt raw >= thrUpp
+    Acquire -> Acquire : user_state = 1
+  else raw <= thrLow
+    Acquire -> Acquire : user_state = 0
+  end
+end
+Main -> Uart : userSignal + refSignal + adcHandle
+Uart -> Pc : AA
+Uart -> Pc : 1000 bajtow userSignal
+Uart -> Pc : 1000 bajtow refSignal
+Uart -> Pc : BB
+Uart -> Uart : wait TX, 500 ms, restart
+@enduml

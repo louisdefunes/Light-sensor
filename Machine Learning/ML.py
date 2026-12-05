@@ -12,13 +12,14 @@ from sklearn.svm import OneClassSVM
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-DEFAULT_DATASET = SCRIPT_DIR / "dataset.csv"
+PROJECT_ROOT = SCRIPT_DIR.parent
+DEFAULT_DATASET = PROJECT_ROOT / "processing" / "dataset.csv"
 DEFAULT_MODEL = SCRIPT_DIR / "one_class_svm.joblib"
 SAMPLE_PERIOD_MS = 10.0
 MAX_RESPONSE_DELAY_MS = 2000.0
 NU = 0.1
-CALIBRATION_FRACTION = 0.2
-TARGET_ACCEPTANCE_RATE = 0.9
+CALIBRATION_FRACTION = 0 #0.2
+TARGET_ACCEPTANCE_RATE = 1 #0.9
 EXPERIMENT_DATASET_SIZES = (50, 40, 30, 20, 10)
 EXPERIMENT_RANDOM_SEED = 42
 SAMPLE_COLUMN = re.compile(r"^(user|reference)_sample_(\d+)$")
@@ -207,11 +208,19 @@ def _train_model_from_recordings(
     calibration_fraction: float,
     target_acceptance_rate: float,
 ) -> None:
-    calibration_count = max(2, int(np.ceil(len(recordings) * calibration_fraction)))
+    if not 0.0 <= calibration_fraction < 1.0:
+        raise ValueError("calibration_fraction musi należeć do przedziału [0, 1).")
+
+    if calibration_fraction == 0.0:
+        calibration_count = 0
+    else:
+        calibration_count = max(
+            2, int(np.ceil(len(recordings) * calibration_fraction))
+        )
     training_count = len(recordings) - calibration_count
     if training_count < 2:
         raise ValueError(
-            "Za mało pomiarów do podziału na trening i kalibrację."
+            "Za mało pomiarów do treningu modelu."
         )
 
     training_recordings = recordings[:training_count]
@@ -219,9 +228,10 @@ def _train_model_from_recordings(
     training_features = make_feature_matrix(
         training_recordings, max_response_delay_ms
     )
-    calibration_features = make_feature_matrix(
-        calibration_recordings, max_response_delay_ms
-    )
+    if calibration_count:
+        calibration_features = make_feature_matrix(
+            calibration_recordings, max_response_delay_ms
+        )
 
     estimator = make_pipeline(
         StandardScaler(),
@@ -229,11 +239,15 @@ def _train_model_from_recordings(
     )
     estimator.fit(training_features)
 
-    calibration_scores = estimator.decision_function(calibration_features)
-    acceptance_threshold = float(
-        np.quantile(calibration_scores, 1.0 - target_acceptance_rate)
-    )
-    calibration_predictions = calibration_scores >= acceptance_threshold
+    if calibration_count:
+        calibration_scores = estimator.decision_function(calibration_features)
+        acceptance_threshold = float(
+            np.quantile(calibration_scores, 1.0 - target_acceptance_rate)
+        )
+        calibration_predictions = calibration_scores >= acceptance_threshold
+    else:
+        acceptance_threshold = 0.0
+        calibration_predictions = np.asarray([], dtype=bool)
 
     model_bundle: dict[str, Any] = {
         "estimator": estimator,
@@ -243,27 +257,41 @@ def _train_model_from_recordings(
         "nu": nu,
         "training_sample_count": training_count,
         "calibration_sample_count": calibration_count,
-        "target_acceptance_rate": target_acceptance_rate,
+        "target_acceptance_rate": (
+            target_acceptance_rate if calibration_count else None
+        ),
         "acceptance_threshold": acceptance_threshold,
     }
     model_path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(model_bundle, model_path)
 
-    accepted_calibration = int(np.count_nonzero(calibration_predictions))
-    print(
-        f"Wytrenowano OneClassSVM na {training_count} pomiarach; "
-        f"{calibration_count} późniejszych pomiarów użyto do kalibracji."
-    )
+    if calibration_count:
+        print(
+            f"Wytrenowano OneClassSVM na {training_count} pomiarach; "
+            f"{calibration_count} późniejszych pomiarów użyto do kalibracji."
+        )
+    else:
+        print(
+            f"Wytrenowano OneClassSVM na {training_count} pomiarach "
+            "bez zbioru kalibracyjnego."
+        )
     print(
         f"Liczba cech odpowiedzi: {training_features.shape[1]} "
         f"({', '.join(FEATURE_NAMES)})."
     )
-    print(
-        f"Próg akceptacji: {acceptance_threshold:.6f}; "
-        f"kalibracyjnie zaakceptowano {accepted_calibration}/"
-        f"{calibration_count} pomiarów "
-        f"(cel: {target_acceptance_rate:.0%})."
-    )
+    if calibration_count:
+        accepted_calibration = int(np.count_nonzero(calibration_predictions))
+        print(
+            f"Próg akceptacji: {acceptance_threshold:.6f}; "
+            f"kalibracyjnie zaakceptowano {accepted_calibration}/"
+            f"{calibration_count} pomiarów "
+            f"(cel: {target_acceptance_rate:.0%})."
+        )
+    else:
+        print(
+            "Kalibracji nie wykonano; użyto natywnego progu OneClassSVM "
+            f"({acceptance_threshold:.6f})."
+        )
     print(f"Model zapisano do: {model_path}")
     print(
         "Kalibracja opisuje tylko te własne pomiary; nie mierzy "
@@ -293,8 +321,10 @@ def train_dataset_size_experiment(
 
     for dataset_size in dataset_sizes:
         subset = shuffled_recordings[:dataset_size]
-        experiment_model_path = model_path.with_name(
-            f"{model_path.stem}_{dataset_size}{model_path.suffix}"
+        experiment_model_path = (
+            model_path.parent
+            / "modele"
+            / f"{model_path.stem}_{dataset_size}{model_path.suffix}"
         )
         print(
             f"\nEksperyment dla {dataset_size} pomiarów "

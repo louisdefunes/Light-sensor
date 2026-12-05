@@ -1,0 +1,37 @@
+dla 50 próbek 80:20 (train:calibr = 40: 10)
+
+
+Próg: -0.465963 (powyżej)
+Średni wynik:  0.025688149085538757
+
+0/10 denied
+-------------------------------------------
+dla 40 próbek 80:20 (train:calibr = 32: 8)
+
+Próg: -0.005925 (powyżej)
+Access Granted
+Średni wynik:  0.020826945980356348
+
+0/10 denied
+-------------------------------------------
+dla 30 próbek 80:20 (train:calibr = 24: 6)
+
+Próg: -0.002927 (powyżej)
+Średni wynik:  -0.00010306328554355316
+
+1/10 denied
+-------------------------------------------
+dla 20 próbek 80:20 (train:calibr = 16: 4)
+
+Próg: -0.000041 (poniżej)
+Średni wynik:  0.0014238588847177603
+
+3/10 denied
+-----------------------------------
+dla 10 próbek 80:20 (train:calibr = 8: 2)
+
+Próg: 0.000785 (poniżej)
+Średni wynik:  -0.014585297553271375
+
+7/10 denied
+-------------------------------------------

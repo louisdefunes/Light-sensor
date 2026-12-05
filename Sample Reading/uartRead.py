@@ -1,15 +1,15 @@
 import time
-from pathlib import Path
+import sys
 import statistics
+from pathlib import Path
 
 import serial
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ML_DIR = PROJECT_ROOT / "Machine Learning"
+sys.path.insert(0, str(ML_DIR))
+
 from ML import DEFAULT_MODEL, load_model, predict_measurement
-
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-
-CUSTOM_MODEL = SCRIPT_DIR / "modele" / "one_class_svm_10.joblib"
 
 PORT = "COM3"
 BAUD_RATE = 115200
@@ -55,15 +55,20 @@ def read_measurement(ser):
 
 
 def main():
-    # model_path = SCRIPT_DIR / DEFAULT_MODEL.name
-    model_bundle = load_model(CUSTOM_MODEL)
-    print(f"Wczytano model: {CUSTOM_MODEL.name}")
-    print(
-        f"Próg akceptacji: "
-        f"{model_bundle['acceptance_threshold']:.6f} "
-        f"(cel dla własnych pomiarów: "
-        f"{model_bundle['target_acceptance_rate']:.0%})"
-    )
+    model_bundle = load_model(DEFAULT_MODEL)
+    print(f"Wczytano model: {DEFAULT_MODEL}")
+    if model_bundle["target_acceptance_rate"] is None:
+        print(
+            f"Próg akceptacji: {model_bundle['acceptance_threshold']:.6f} "
+            "(bez kalibracji; natywny próg OneClassSVM)"
+        )
+    else:
+        print(
+            f"Próg akceptacji: "
+            f"{model_bundle['acceptance_threshold']:.6f} "
+            f"(cel dla własnych pomiarów: "
+            f"{model_bundle['target_acceptance_rate']:.0%})"
+        )
 
     scores = []
     with serial.Serial(PORT, BAUD_RATE, timeout=0.5) as ser:

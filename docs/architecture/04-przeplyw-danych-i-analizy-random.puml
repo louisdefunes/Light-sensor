@@ -1,0 +1,22 @@
+@startuml
+title 4B. Dane i analiza - Experiment/with/random/sequences
+left to right direction
+
+component "UART0\nAA + userSignal + refSignal + BB" as Uart
+component "uartRead.py\nwaliduje ramke i ocenia" as Receiver
+component "visualiseAndWriteCsv.py\nCSV + wykres" as Capture
+artifact "pomiary_testowe.csv\nuser_signal + reference_signal" as Csv
+component "buildDataset.py\nobydwa sygnaly\nlabel=1" as Builder
+artifact "dataset.csv\n2000 kolumn sygnalow" as Dataset
+component "OneClassSVM\n5 cech dopasowania" as Model
+component "uartRead.py\nlive: Access Granted/Denied" as Live
+
+Uart --> Receiver
+Uart --> Capture
+Capture --> Csv
+Csv --> Builder
+Builder --> Dataset
+Dataset --> Model : trening i kalibracja
+Model --> Live : prog akceptacji
+Live --> Live : decyzja dla pomiaru
+@enduml

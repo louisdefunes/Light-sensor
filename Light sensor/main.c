@@ -38,7 +38,6 @@
 #define ADC_ATTEN           ADC_ATTEN_DB_12
 #define ADC_BIT_WIDTH       SOC_ADC_DIGI_MAX_BITWIDTH
 
-//
 #define DELAY_MS 1000
 #define THR_BASE_UP 100
 #define HYSTERESIS_VAL 200

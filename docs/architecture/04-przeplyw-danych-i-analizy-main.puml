@@ -1,0 +1,28 @@
+@startuml
+title 4A. Dane i analiza - branch main
+left to right direction
+
+component "UART0\nAA + 1000 stanow + BB" as Uart
+component "visualiseAndWriteCsv.py\nlub uartReadAndEval.py" as Receiver
+artifact "pomiary_testoweIGOR.csv\npomiary_testoweMATYLDA.csv\npomiary_testowePATKA.csv\npomiary_testoweWOJTEK.csv" as PersonCsv
+component "buildDataset.py\netykiety z nazwy pliku\nIgor=1, inni=0" as Builder
+artifact "dataset.csv\nsurowe probki" as Raw
+artifact "datasetF.csv\ncechy" as Features
+component "featureExtraction.py" as Extractor
+component "SVC\nSimpleImputer + StandardScaler" as Svc
+component "OneClassSVM\nuczenie na Igorem" as OneClass
+artifact "FAR / FRR" as Metrics
+
+Uart --> Receiver
+Receiver --> PersonCsv : zapis CSV
+PersonCsv --> Builder
+Builder --> Raw
+Builder --> Extractor
+Extractor --> Features
+Raw --> Svc
+Raw --> OneClass
+Features --> Svc
+Features --> OneClass
+Svc --> Metrics
+OneClass --> Metrics
+@enduml

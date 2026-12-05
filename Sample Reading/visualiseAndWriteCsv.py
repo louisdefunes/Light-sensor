@@ -1,5 +1,6 @@
 import csv
 import time
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import serial
@@ -12,7 +13,8 @@ SAMPLE_COUNT = 1000
 SAMPLE_INTERVAL_SECONDS = 0.01
 SAMPLES_TO_COLLECT = 1
 FRAME_TIMEOUT_SECONDS = 5
-CSV_FILENAME = "pomiary_testowe.csv"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+CSV_PATH = PROJECT_ROOT / "pomiary_testowe.csv"
 
 START = 0xAA
 END = 0xBB
@@ -71,7 +73,7 @@ def collect_measurements():
 
 
 def save_measurements(measurements):
-    with open(CSV_FILENAME, "w", newline="", encoding="utf-8") as csv_file:
+    with CSV_PATH.open("w", newline="", encoding="utf-8") as csv_file:
         writer = csv.writer(csv_file)
         writer.writerow(
             [
@@ -97,7 +99,7 @@ def save_measurements(measurements):
                         reference_value,
                     ]
                 )
-    print(f"Zapisano dane do pliku {CSV_FILENAME}.")
+    print(f"Zapisano dane do pliku {CSV_PATH}.")
 
 
 def summarize_signal(signal):

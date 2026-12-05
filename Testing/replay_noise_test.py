@@ -1,15 +1,22 @@
 import argparse
 import csv
+import sys
 from pathlib import Path
 
 import numpy as np
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ML_DIR = PROJECT_ROOT / "Machine Learning"
+PROCESSING_DIR = PROJECT_ROOT / "processing"
+sys.path.insert(0, str(ML_DIR))
+sys.path.insert(0, str(PROCESSING_DIR))
+
 from ML import get_transitions, load_model, predict_measurement
 from buildDataset import SAMPLE_COUNT, load_recordings
 
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-DEFAULT_MODEL = SCRIPT_DIR / "modele" / "one_class_svm_40.joblib"
+DEFAULT_MODEL = ML_DIR / "modele" / "one_class_svm_40.joblib"
+DEFAULT_OLD_SIGNALS = PROJECT_ROOT / "pomiary_testoweIGOR.csv"
+DEFAULT_FRESH_SESSION = PROJECT_ROOT / "pomiary_testowe.csv"
 
 
 def load_signal_rows(path: Path) -> list[list[int]]:
@@ -67,14 +74,14 @@ def main() -> None:
     )
     parser.add_argument(
         "--old-signals",
-        required=True,
         type=Path,
+        default=DEFAULT_OLD_SIGNALS,
         help="CSV bez nagłówka: jeden binarny sygnał użytkownika na wiersz",
     )
     parser.add_argument(
         "--fresh-session",
-        required=True,
         type=Path,
+        default=DEFAULT_FRESH_SESSION,
         help="CSV sesji w formacie używanym przez buildDataset.py",
     )
     parser.add_argument("--model", type=Path, default=DEFAULT_MODEL)

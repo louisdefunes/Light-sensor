@@ -1,0 +1,28 @@
+@startuml
+title 2. Porownanie modulow firmware
+left to right direction
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Arial
+
+package "main" {
+  component "ledFlicker_task()\noddzielne zadanie FreeRTOS" as MainLed
+  component "uartTask()\n1000 bajtow userSignal" as MainUart
+}
+
+package "Experiment/with/random/sequences" {
+  component "acquireMeasurements()\nLED sterowany z petli pomiaru" as RandomAcquire
+  component "uartTask()\nuserSignal + refSignal\n2000 bajtow payloadu" as RandomUart
+  component "genRandomPattern()\nlosowy wzorzec referencyjny" as RandomPattern
+}
+
+MainLed --> MainUart : osobne zadania LED i UART
+RandomPattern --> RandomAcquire : referencja dla kazdej probki
+RandomAcquire --> RandomUart : dwa wektory 1000 bajtow
+
+note bottom
+  Szczegoly odpowiednio w:
+  02-moduly-firmware-main.puml
+  02-moduly-firmware-random.puml
+end note
+@enduml
