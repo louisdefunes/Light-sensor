@@ -79,3 +79,10 @@ Desktop.ini
 
 
 esp-idf-v6.0.1/
+
+# Local notes, backups, and measurement data
+/backup/
+/docs/architecture/
+/image.png
+/info.md
+/pomiary_testowe*.csv
